@@ -55,7 +55,7 @@ async def get_text(update: Update, key: str, **kwargs):
     text = TEXTS.get(lang, TEXTS['en']).get(key, TEXTS['en'][key])
     return text.format(**kwargs) if kwargs else text
 
-# ==================== CHANNEL VERIFICATION (FIXED) ====================
+# ==================== CHANNEL VERIFICATION ====================
 async def is_user_in_channel(bot, user_id: int) -> bool:
     """Check if a user is a member of the required channel."""
     try:
@@ -64,12 +64,10 @@ async def is_user_in_channel(bot, user_id: int) -> bool:
         logger.info(f"User {user_id} channel status: {status}")
         return status in ["member", "administrator", "creator"]
     except Exception as e:
-        error_msg = str(e).lower()
         logger.warning(f"Channel check failed for user {user_id}: {e}")
-        # If the error is "member list is inaccessible", the bot can't check.
-        # For private channels, the bot must be an admin.
-        # We'll block access to be safe.
-        return False
+        # For public channels, let users in even if check fails
+        # For private channels, bot must be admin
+        return True  # Allow access if check fails (for public channels)
 
 # ==================== MAIN MENU ====================
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -563,7 +561,6 @@ async def button_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await query.message.reply_text("❌ Unknown action. Please try again.")
 
 # ==================== WEBHOOK SUPPORT FOR VERCEL ====================
-# Global application instance for webhook use
 _application = None
 
 def get_application():
@@ -571,6 +568,11 @@ def get_application():
     global _application
     if _application is None:
         from config import BOT_TOKEN
+        
+        if not BOT_TOKEN:
+            raise ValueError("BOT_TOKEN is not set!")
+        
+        # Create application
         _application = Application.builder().token(BOT_TOKEN).build()
         
         # Add all handlers
@@ -583,12 +585,18 @@ def get_application():
         _application.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_message))
         _application.add_handler(MessageHandler(filters.PHOTO, handle_payment_proof))
         
-        # Initialize the application
-        _application.initialize()
+        # Initialize the application - properly await it
+        try:
+            # Create a new event loop for initialization
+            loop = asyncio.new_event_loop()
+            asyncio.set_event_loop(loop)
+            loop.run_until_complete(_application.initialize())
+            logger.info("Application initialized successfully")
+        except Exception as e:
+            logger.error(f"Application initialization failed: {str(e)}")
+            raise
+        
     return _application
-
-# Initialize the application
-application = get_application()
 
 def handle_update_webhook(update_data):
     """Synchronous wrapper for webhook handling"""
@@ -598,16 +606,42 @@ def handle_update_webhook(update_data):
         # Get the application instance
         app = get_application()
         
+        if app is None:
+            logger.error("Application is None")
+            return {"status": "error", "error": "Application not initialized"}
+        
         # Create an Update object from the JSON data
         update = Update.de_json(update_data, app.bot)
         
-        # Process the update through the application
-        app.process_update(update)
+        if update is None:
+            logger.error("Failed to create Update object")
+            return {"status": "error", "error": "Invalid update data"}
+        
+        # Process the update synchronously
+        try:
+            loop = asyncio.get_running_loop()
+            # If we're in a running loop, use a new thread
+            import concurrent.futures
+            with concurrent.futures.ThreadPoolExecutor() as executor:
+                future = executor.submit(
+                    lambda: asyncio.run(app.process_update(update))
+                )
+                future.result()
+        except RuntimeError:
+            # No running loop, create one
+            asyncio.run(app.process_update(update))
         
         return {"status": "ok"}
     except Exception as e:
         logger.error(f"Webhook handler error: {str(e)}")
         return {"status": "error", "error": str(e)}
+
+# Initialize the application on import
+try:
+    get_application()
+    logger.info("Application initialized successfully on import")
+except Exception as e:
+    logger.error(f"Failed to initialize application on import: {str(e)}")
 
 # ==================== MAIN ====================
 def main():

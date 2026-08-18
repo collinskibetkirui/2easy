@@ -18,13 +18,14 @@ app = Flask(__name__)
 
 # Import config
 try:
-    from config import BOT_TOKEN, OWNER_ID, SUPPORT_USERNAME
+    from config import BOT_TOKEN, OWNER_ID, SUPPORT_USERNAME, SHOP_CATEGORIES
     logger.info("Config loaded successfully")
 except Exception as e:
     logger.error(f"Config error: {str(e)}")
     BOT_TOKEN = None
     OWNER_ID = None
     SUPPORT_USERNAME = None
+    SHOP_CATEGORIES = {}
 
 # Import database
 try:
@@ -35,9 +36,9 @@ try:
 except Exception as e:
     logger.error(f"Database error: {str(e)}")
 
-# Simple bot handler - directly process updates without Application
+# Simple bot handler - process updates directly
 def process_update_simple(update_data):
-    """Process a Telegram update directly without the heavy Application object"""
+    """Process a Telegram update directly"""
     try:
         import requests
         
@@ -110,6 +111,10 @@ def send_telegram_message(chat_id, text, reply_markup=None, parse_mode=None):
     """Send a message via Telegram API"""
     try:
         import requests
+        if not BOT_TOKEN:
+            logger.error("BOT_TOKEN is None")
+            return None
+            
         url = f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage"
         payload = {
             "chat_id": chat_id,
@@ -235,7 +240,6 @@ def show_category_items_simple(chat_id, category, country=None):
             cat_name = f"Bank Logs - {country}"
         else:
             items = get_active_items(category)
-            from config import SHOP_CATEGORIES
             cat_name = SHOP_CATEGORIES.get(category, {}).get('name', category)
         
         if not items:
@@ -266,6 +270,8 @@ def answer_callback_query(callback_id):
     """Answer a callback query"""
     try:
         import requests
+        if not BOT_TOKEN:
+            return None
         url = f"https://api.telegram.org/bot{BOT_TOKEN}/answerCallbackQuery"
         response = requests.post(url, json={"callback_query_id": callback_id})
         return response.json()
@@ -291,7 +297,7 @@ def webhook():
         if not update_data:
             return jsonify({"error": "No data"}), 400
         
-        logger.info(f"Received update: {update_data}")
+        logger.info(f"Received update")
         
         # Check if it's a message
         if 'message' in update_data:

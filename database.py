@@ -1,175 +1,190 @@
 import sqlite3
 import json
-from datetime import datetime, timedelta
-from config import DEMO_ITEMS
+import os
+from datetime import datetime
 
-DATABASE_PATH = "subscriptions.db"
+# Use in-memory database for Vercel
+def get_db():
+    """Get database connection - uses in-memory for Vercel, file for local"""
+    # Check if running on Vercel
+    if os.environ.get('VERCEL') or os.environ.get('NOW'):
+        # Use in-memory database (data won't persist between function calls)
+        conn = sqlite3.connect(':memory:')
+    else:
+        # Use file-based database for local development
+        # Get the directory where this file is located
+        base_dir = os.path.dirname(os.path.abspath(__file__))
+        db_path = os.path.join(base_dir, 'bot_database.db')
+        conn = sqlite3.connect(db_path)
+    
+    conn.row_factory = sqlite3.Row
+    return conn
 
 def init_db():
-    conn = sqlite3.connect(DATABASE_PATH)
+    """Initialize database tables"""
+    conn = get_db()
     cursor = conn.cursor()
+    
+    # Users table
     cursor.execute('''
         CREATE TABLE IF NOT EXISTS users (
-            user_id INTEGER PRIMARY KEY,
+            id INTEGER PRIMARY KEY,
             username TEXT,
             first_name TEXT,
-            subscription_plan TEXT,
-            subscription_expiry TEXT,
-            is_active INTEGER DEFAULT 0,
-            joined_at TEXT,
-            last_active TEXT,
-            language TEXT DEFAULT 'en'
+            language TEXT DEFAULT 'en',
+            joined_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         )
     ''')
+    
+    # Items table
     cursor.execute('''
-        CREATE TABLE IF NOT EXISTS payments (
-            payment_id INTEGER PRIMARY KEY AUTOINCREMENT,
-            user_id INTEGER,
-            plan TEXT,
-            amount REAL,
-            currency TEXT,
-            payment_method TEXT,
-            transaction_id TEXT,
-            status TEXT,
-            created_at TEXT,
-            verified_by INTEGER,
-            verified_at TEXT,
-            FOREIGN KEY (user_id) REFERENCES users (user_id)
-        )
-    ''')
-    cursor.execute('''
-        CREATE TABLE IF NOT EXISTS inventory (
+        CREATE TABLE IF NOT EXISTS items (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             category TEXT,
             item_data TEXT,
-            price REAL,
+            price INTEGER,
             status TEXT DEFAULT 'active',
-            created_at TEXT
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         )
     ''')
+    
+    # Payments table
+    cursor.execute('''
+        CREATE TABLE IF NOT EXISTS payments (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER,
+            item_id TEXT,
+            amount INTEGER,
+            method TEXT,
+            proof TEXT,
+            status TEXT DEFAULT 'pending',
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+    ''')
+    
     conn.commit()
     conn.close()
 
-# ---- User functions ----
-def get_user(user_id):
-    conn = sqlite3.connect(DATABASE_PATH)
-    cursor = conn.cursor()
-    cursor.execute("SELECT * FROM users WHERE user_id = ?", (user_id,))
-    user = cursor.fetchone()
-    conn.close()
-    if user:
-        return {
-            "user_id": user[0],
-            "username": user[1],
-            "first_name": user[2],
-            "subscription_plan": user[3],
-            "subscription_expiry": user[4],
-            "is_active": user[5],
-            "joined_at": user[6],
-            "last_active": user[7],
-            "language": user[8] if len(user) > 8 else 'en'
-        }
-    return None
-
-def create_user(user_id, username, first_name, language='en'):
-    conn = sqlite3.connect(DATABASE_PATH)
+def create_user(user_id, username, first_name):
+    """Create a new user if they don't exist"""
+    conn = get_db()
     cursor = conn.cursor()
     cursor.execute('''
-        INSERT OR IGNORE INTO users (user_id, username, first_name, is_active, joined_at, last_active, language)
-        VALUES (?, ?, ?, ?, ?, ?, ?)
-    ''', (user_id, username, first_name, 0, datetime.now().isoformat(), datetime.now().isoformat(), language))
-    conn.commit()
-    conn.close()
-
-def set_user_language(user_id, language):
-    conn = sqlite3.connect(DATABASE_PATH)
-    cursor = conn.cursor()
-    cursor.execute('UPDATE users SET language = ? WHERE user_id = ?', (language, user_id))
+        INSERT OR IGNORE INTO users (id, username, first_name)
+        VALUES (?, ?, ?)
+    ''', (user_id, username, first_name))
     conn.commit()
     conn.close()
 
 def get_user_language(user_id):
-    user = get_user(user_id)
-    return user['language'] if user else 'en'
-
-def add_payment_record(user_id, plan_key, amount, method, transaction_id):
-    conn = sqlite3.connect(DATABASE_PATH)
+    """Get user's language preference"""
+    conn = get_db()
     cursor = conn.cursor()
-    cursor.execute('''
-        INSERT INTO payments (user_id, plan, amount, currency, payment_method, transaction_id, status, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-    ''', (user_id, plan_key, amount, "USD", method, transaction_id, "pending", datetime.now().isoformat()))
+    cursor.execute('SELECT language FROM users WHERE id = ?', (user_id,))
+    result = cursor.fetchone()
+    conn.close()
+    return result['language'] if result else 'en'
+
+def set_user_language(user_id, language):
+    """Set user's language preference"""
+    conn = get_db()
+    cursor = conn.cursor()
+    cursor.execute('UPDATE users SET language = ? WHERE id = ?', (language, user_id))
     conn.commit()
     conn.close()
 
-# ---- Inventory functions ----
 def get_active_items(category):
-    conn = sqlite3.connect(DATABASE_PATH)
+    """Get active items in a category"""
+    conn = get_db()
     cursor = conn.cursor()
     cursor.execute('''
-        SELECT id, item_data, price, status FROM inventory
+        SELECT id, item_data, price, status 
+        FROM items 
         WHERE category = ? AND status = 'active'
+        ORDER BY created_at DESC
     ''', (category,))
-    rows = cursor.fetchall()
+    results = cursor.fetchall()
     conn.close()
-    return rows
+    return results
 
 def get_active_items_by_country(category, country):
-    conn = sqlite3.connect(DATABASE_PATH)
+    """Get active items in a category filtered by country"""
+    conn = get_db()
     cursor = conn.cursor()
     cursor.execute('''
-        SELECT id, item_data, price, status FROM inventory
-        WHERE category = ? AND status = 'active'
-    ''', (category,))
-    rows = cursor.fetchall()
+        SELECT id, item_data, price, status 
+        FROM items 
+        WHERE category = ? AND status = 'active' AND item_data LIKE ?
+        ORDER BY created_at DESC
+    ''', (category, f'%"{country}"%'))
+    results = cursor.fetchall()
     conn.close()
-    filtered = []
-    for row in rows:
-        item_data = json.loads(row[1])
-        if item_data.get('country') == country:
-            filtered.append(row)
-    return filtered
+    return results
 
 def get_item_by_id(item_id):
-    conn = sqlite3.connect(DATABASE_PATH)
+    """Get item by ID"""
+    conn = get_db()
     cursor = conn.cursor()
     cursor.execute('''
-        SELECT id, category, item_data, price, status FROM inventory
+        SELECT id, category, item_data, price, status 
+        FROM items 
         WHERE id = ?
     ''', (item_id,))
-    row = cursor.fetchone()
+    result = cursor.fetchone()
     conn.close()
-    if row:
+    if result:
         return {
-            'id': row[0],
-            'category': row[1],
-            'item_data': json.loads(row[2]),
-            'price': row[3],
-            'status': row[4]
+            'id': result['id'],
+            'category': result['category'],
+            'item_data': json.loads(result['item_data']),
+            'price': result['price'],
+            'status': result['status']
         }
     return None
 
 def mark_item_sold(item_id):
-    conn = sqlite3.connect(DATABASE_PATH)
+    """Mark an item as sold"""
+    conn = get_db()
     cursor = conn.cursor()
-    cursor.execute('UPDATE inventory SET status = "sold" WHERE id = ?', (item_id,))
+    cursor.execute('UPDATE items SET status = "sold" WHERE id = ?', (item_id,))
+    conn.commit()
+    conn.close()
+
+def add_payment_record(user_id, item_id, amount, method, proof):
+    """Add a payment record"""
+    conn = get_db()
+    cursor = conn.cursor()
+    cursor.execute('''
+        INSERT INTO payments (user_id, item_id, amount, method, proof, status)
+        VALUES (?, ?, ?, ?, ?, 'pending')
+    ''', (user_id, item_id, amount, method, proof))
     conn.commit()
     conn.close()
 
 def populate_inventory():
-    conn = sqlite3.connect(DATABASE_PATH)
-    cursor = conn.cursor()
-    cursor.execute("SELECT COUNT(*) FROM inventory")
-    count = cursor.fetchone()[0]
-    if count > 0:
+    """Populate the database with demo items if empty"""
+    try:
+        from config import DEMO_ITEMS
+        import json
+        
+        conn = get_db()
+        cursor = conn.cursor()
+        
+        # Check if items already exist
+        cursor.execute('SELECT COUNT(*) FROM items')
+        count = cursor.fetchone()[0]
+        
+        if count == 0:
+            for category, items in DEMO_ITEMS.items():
+                for item in items:
+                    price = item.pop('price', 0)
+                    cursor.execute('''
+                        INSERT INTO items (category, item_data, price, status)
+                        VALUES (?, ?, ?, 'active')
+                    ''', (category, json.dumps(item), price))
+            conn.commit()
+        
         conn.close()
-        return
-    for category, items in DEMO_ITEMS.items():
-        for item in items:
-            price = item.pop('price')
-            cursor.execute('''
-                INSERT INTO inventory (category, item_data, price, status, created_at)
-                VALUES (?, ?, ?, ?, ?)
-            ''', (category, json.dumps(item), price, 'active', datetime.now().isoformat()))
-    conn.commit()
-    conn.close()
+    except Exception as e:
+        # If there's an error, just log it - the bot will still work
+        print(f"Populate inventory error: {str(e)}")

@@ -1,9 +1,9 @@
-# fly.toml app configuration file generated for 2easy-broken-inlet-4134 on 2026-07-18T13:29:06-07:00
+# fly.toml app configuration file generated for 2easy-serene-dew-7621 on 2026-07-18T14:24:02-07:00
 #
 # See https://fly.io/docs/reference/configuration/ for information about how to use this file.
 #
 
-app = '2easy-broken-inlet-4134'
+app = '2easy-serene-dew-7621'
 primary_region = 'jnb'
 
 [build]

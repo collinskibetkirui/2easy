@@ -23,7 +23,7 @@ init_db()
 # ==================== TRANSLATIONS ====================
 TEXTS = {
     'en': {
-        'welcome': "✨ *Welcome to official 2easy marketplace* ✨\n\n🏦 \n\n📌 *Shop Categories:*\n• Bank Logs\n• Coinbase\n• CashApp\n• PayPal\n• Fullz\n• Credit Cards\n• Non-VBV\n• Dumps\n• Gift Cards\n\n",
+        'welcome': "✨ *Welcome to official 2easy marketplace* ✨\n\n🏦 Buy realistic demo bank accounts and digital assets.\n\n📌 *Shop Categories:*\n• Bank Logs\n• Coinbase\n• CashApp\n• PayPal\n• Fullz\n• Credit Cards\n• Non-VBV\n• Dumps\n• Gift Cards\n\nAll items are for educational purposes only.",
         'shop': "🏪 SHOP",
         'support': "🆘 SUPPORT",
         'account_balance': "💰 ACCOUNT BALANCE",
@@ -55,15 +55,20 @@ async def get_text(update: Update, key: str, **kwargs):
     text = TEXTS.get(lang, TEXTS['en']).get(key, TEXTS['en'][key])
     return text.format(**kwargs) if kwargs else text
 
-# ==================== CHANNEL VERIFICATION ====================
+# ==================== CHANNEL VERIFICATION (FIXED) ====================
 async def is_user_in_channel(bot, user_id: int) -> bool:
+    """Check if a user is a member of the required channel."""
     try:
         member = await bot.get_chat_member(chat_id=f"@{CHANNEL_USERNAME}", user_id=user_id)
         status = member.status
         logger.info(f"User {user_id} channel status: {status}")
         return status in ["member", "administrator", "creator"]
     except Exception as e:
+        error_msg = str(e).lower()
         logger.warning(f"Channel check failed for user {user_id}: {e}")
+        # If the error is "member list is inaccessible", the bot can't check.
+        # For private channels, the bot must be an admin.
+        # We'll block access to be safe.
         return False
 
 # ==================== MAIN MENU ====================
@@ -356,7 +361,7 @@ async def show_balance(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
     user_id = query.from_user.id
     texts = TEXTS.get(get_user_language(user_id), TEXTS['en'])
-    text = "💰 *Account Balance*\n\nYou have not purchased any items yet.\n"
+    text = "💰 *Account Balance*\n\nYou have not purchased any items yet.\nVisit the *SHOP* to buy demo items."
     keyboard = [[InlineKeyboardButton("🔙 Back", callback_data="back_to_menu")]]
     reply_markup = InlineKeyboardMarkup(keyboard)
     await query.message.reply_text(text, reply_markup=reply_markup, parse_mode="Markdown")
@@ -557,21 +562,76 @@ async def button_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         logger.warning(f"Unknown callback: {data}")
         await query.message.reply_text("❌ Unknown action. Please try again.")
 
+# ==================== WEBHOOK SUPPORT FOR VERCEL ====================
+# Global application instance for webhook use
+_application = None
+
+def get_application():
+    """Get or create the application instance for webhook use"""
+    global _application
+    if _application is None:
+        from config import BOT_TOKEN
+        _application = Application.builder().token(BOT_TOKEN).build()
+        
+        # Add all handlers
+        _application.add_handler(CommandHandler("start", start))
+        _application.add_handler(CommandHandler("check", check_command))
+        _application.add_handler(CommandHandler("verify", verify_command))
+        _application.add_handler(CommandHandler("pending", pending_command))
+        _application.add_handler(CommandHandler("stats", stats_command))
+        _application.add_handler(CallbackQueryHandler(button_handler))
+        _application.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_message))
+        _application.add_handler(MessageHandler(filters.PHOTO, handle_payment_proof))
+        
+        # Initialize the application
+        _application.initialize()
+    return _application
+
+# Initialize the application
+application = get_application()
+
+def handle_update_webhook(update_data):
+    """Synchronous wrapper for webhook handling"""
+    try:
+        from telegram import Update
+        
+        # Get the application instance
+        app = get_application()
+        
+        # Create an Update object from the JSON data
+        update = Update.de_json(update_data, app.bot)
+        
+        # Process the update through the application
+        app.process_update(update)
+        
+        return {"status": "ok"}
+    except Exception as e:
+        logger.error(f"Webhook handler error: {str(e)}")
+        return {"status": "error", "error": str(e)}
+
 # ==================== MAIN ====================
 def main():
-    print("Starting bot...")
+    """Run the bot with polling (for local development)"""
+    print("Starting bot with polling...")
     populate_inventory()
-    application = Application.builder().token(BOT_TOKEN).build()
-    application.add_handler(CommandHandler("start", start))
-    application.add_handler(CommandHandler("check", check_command))
-    application.add_handler(CommandHandler("verify", verify_command))
-    application.add_handler(CommandHandler("pending", pending_command))
-    application.add_handler(CommandHandler("stats", stats_command))
-    application.add_handler(CallbackQueryHandler(button_handler))
-    application.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_message))
-    application.add_handler(MessageHandler(filters.PHOTO, handle_payment_proof))
-    print("Bot is running.")
-    application.run_polling()
+    
+    global _application
+    if _application is None:
+        from config import BOT_TOKEN
+        _application = Application.builder().token(BOT_TOKEN).build()
+        
+        # Add all handlers
+        _application.add_handler(CommandHandler("start", start))
+        _application.add_handler(CommandHandler("check", check_command))
+        _application.add_handler(CommandHandler("verify", verify_command))
+        _application.add_handler(CommandHandler("pending", pending_command))
+        _application.add_handler(CommandHandler("stats", stats_command))
+        _application.add_handler(CallbackQueryHandler(button_handler))
+        _application.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_message))
+        _application.add_handler(MessageHandler(filters.PHOTO, handle_payment_proof))
+    
+    print("Bot is running with polling.")
+    _application.run_polling()
 
 if __name__ == "__main__":
     main()

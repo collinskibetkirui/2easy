@@ -6,7 +6,12 @@ from datetime import datetime, timedelta
 
 load_dotenv()
 
-BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "8849937805:AAHSrSZMdBy8T_av-7IH49ULpNAAZfPqiLo")
+# ─── BOT CONFIGURATION ───
+# SECURE: Get token from environment variable only
+BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN")
+if not BOT_TOKEN:
+    raise ValueError("⚠️ TELEGRAM_BOT_TOKEN environment variable is not set!")
+
 VIP_CHANNEL_ID = int(os.getenv("VIP_CHANNEL_ID", "-1001234567890"))
 OWNER_ID = int(os.getenv("OWNER_ID", "123456789"))
 SUPPORT_USERNAME = os.getenv("SUPPORT_USERNAME", "Twoeasysupport")
@@ -120,7 +125,7 @@ def generate_bank_logs(count_per_country=120):
         "Canada": (100, 2900),
         "Australia": (100, 2900)
     }
-    featured_prices = [50, 75, 100]  # for USA only
+    featured_prices = [50, 75, 100]
 
     for country, banks in BANK_LISTS.items():
         per_bank = count_per_country // len(banks)
@@ -175,7 +180,7 @@ def generate_bank_logs(count_per_country=120):
 
     return items
 
-# ---- Other categories (unchanged, 100 each) ----
+# ---- Other categories ----
 def generate_fullz(count=100):
     items = []
     for _ in range(count):
